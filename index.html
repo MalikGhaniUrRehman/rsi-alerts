@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MEXC RSI alerts</title>
+<style>
+  :root { color-scheme: light dark; --low: #0a7d4f; --high: #c0352b; }
+  @media (prefers-color-scheme: dark) { :root { --low: #4cd69b; --high: #ff7b70; } }
+  body { font-family: system-ui, sans-serif; max-width: 34rem; margin: auto; padding: 1rem; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: .5rem .25rem; border-bottom: 1px solid #8884; }
+  th:first-child, td:first-child { text-align: left; }
+  .low { color: var(--low); } .high { color: var(--high); }
+</style>
+</head>
+<body>
+<h1>MEXC RSI alerts</h1>
+<p id="info">Loading…</p>
+<table>
+  <thead><tr><th>Pair</th><th>RSI</th><th>Price</th></tr></thead>
+  <tbody id="rows"></tbody>
+</table>
+<script>
+// works out your username and repo from the page address
+const user = location.hostname.split(".")[0];
+const repo = location.pathname.split("/")[1];
+const url = `https://raw.githubusercontent.com/${user}/${repo}/main/docs/data.json`;
+
+async function load() {
+  try {
+    const d = await (await fetch(url, { cache: "no-store" })).json();
+    info.textContent = `${d.coins.length} of ${d.scanned} pairs matched on ${d.timeframe}. Scanned ${new Date(d.time * 1000).toLocaleString()}.`;
+    rows.replaceChildren(...d.coins.map(c => {
+      const tr = document.createElement("tr");
+      [c.symbol, c.rsi, c.price].forEach(v => tr.insertCell().textContent = v);
+      tr.cells[1].className = c.rsi < 50 ? "low" : "high";
+      return tr;
+    }));
+  } catch {
+    info.textContent = "No results yet. Run the scan once in the Actions tab.";
+  }
+}
+load();
+setInterval(load, 60000);   // refresh every minute
+</script>
+</body>
+</html>
