@@ -1,30 +1,32 @@
-"""MEXC spot RSI scanner: email alerts + data for the web page."""
+"""MEXC futures RSI scanner: email alerts + data for the web page."""
 import json, os, smtplib, ssl, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from email.message import EmailMessage
 import requests
 
 # ---- settings (change these) ----
-TIMEFRAME  = "5m"     # 1m, 5m, 15m, 30m, 60m, 4h, 1d
+TIMEFRAME  = "Min5"   # Min1, Min5, Min15, Min30, Min60, Hour4, Day1
 RSI_PERIOD = 14
 LOW, HIGH  = 25, 75   # alert at or below LOW, or at or above HIGH
 COOLDOWN   = 10 * 60  # seconds a coin stays quiet after an alert
 QUOTE      = "USDT"   # "" = every quote currency
 MIN_VOLUME = 10000    # skip coins with less 24h volume (0 = keep all)
 
-API = "https://api.mexc.com/api/v3"
+API = "https://contract.mexc.com/api/v1/contract"   # futures
+SECONDS = {"Min1": 60, "Min5": 300, "Min15": 900, "Min30": 1800,
+           "Min60": 3600, "Hour4": 14400, "Day1": 86400}
 lock = threading.Lock()
 next_call = 0.0
 
 def get(path, **params):
-    """GET from MEXC, at most about 15 requests per second."""
+    """GET from MEXC, at most about 8 requests per second."""
     global next_call
     with lock:
         time.sleep(max(0, next_call - time.time()))
-        next_call = time.time() + 0.07
+        next_call = time.time() + 0.12   # futures limit is 20 per 2 seconds
     r = requests.get(API + path, params=params, timeout=15)
     r.raise_for_status()
-    return r.json()
+    return r.json()["data"]
 
 def rsi(closes):
     """Wilder's RSI (same method TradingView uses)."""
@@ -40,11 +42,11 @@ def rsi(closes):
 
 def check(symbol):
     try:
-        candles = get("/klines", symbol=symbol, interval=TIMEFRAME, limit=200)
-        closes = [float(c[4]) for c in candles]
+        start = int(time.time()) - 200 * SECONDS[TIMEFRAME]   # last 200 candles
+        closes = get(f"/kline/{symbol}", interval=TIMEFRAME, start=start)["close"]
         if len(closes) <= RSI_PERIOD:   # coin too new
             return None
-        return {"symbol": symbol, "rsi": round(rsi(closes), 1), "price": candles[-1][4]}
+        return {"symbol": symbol, "rsi": round(rsi(closes), 1), "price": closes[-1]}
     except Exception:
         return None                     # skip a broken pair
 
@@ -58,9 +60,9 @@ def send_email(rows):
         s.send_message(msg)
 
 def scan():
-    tickers = get("/ticker/24hr")   # one call lists every pair
+    tickers = get("/ticker")        # one call lists every futures contract
     symbols = [t["symbol"] for t in tickers
-               if t["symbol"].endswith(QUOTE) and float(t["quoteVolume"] or 0) >= MIN_VOLUME]
+               if t["symbol"].endswith(QUOTE) and float(t.get("amount24") or 0) >= MIN_VOLUME]
     with ThreadPoolExecutor(8) as pool:
         results = [r for r in pool.map(check, symbols) if r]
     if not results:
